@@ -501,11 +501,22 @@ tbody tr:hover { background:var(--kartu-2); }
 .pcard .mini b { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--tinta); font-weight:600; }
 .bar-mini { height:6px; border-radius:99px; background:var(--kartu-3); overflow:hidden; display:flex; }
 .bar-mini i { display:block; height:100%; }
-/* Alasan kartu ini ikut muncul saat yang dicari adalah nama bahan. */
+/* Alasan kartu ini ikut muncul saat yang dicari adalah nama bahan,
+   sekaligus takaran dan biaya bahan itu per porsi. */
 .pcard-cocok {
-  margin-top:2px; padding:6px 9px; border-radius:9px; background:var(--kartu-2);
-  border:1px dashed var(--garis-kuat); font-size:11px; line-height:1.45; color:var(--tinta-2);
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  margin-top:2px; padding:8px 10px 7px; border-radius:10px; background:var(--kartu-2);
+  border:1px dashed var(--garis-kuat); display:flex; flex-direction:column; gap:4px;
+}
+.pc-judul { font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--tinta-3); }
+.pc-baris { display:grid; grid-template-columns:1fr auto auto; align-items:baseline; gap:4px 8px; font-size:11.5px; }
+.pc-nm { color:var(--tinta-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.pc-baris b {
+  font-family:var(--mono); font-variant-numeric:tabular-nums; font-weight:650;
+  font-size:11px; color:var(--tinta); white-space:nowrap;
+}
+.pc-baris i {
+  font-style:normal; font-family:var(--mono); font-variant-numeric:tabular-nums;
+  font-size:10.5px; color:var(--tinta-3); white-space:nowrap;
 }
 
 /* ===== CATATAN & PERINGATAN ===== */
@@ -710,19 +721,42 @@ function kotakCariHTML(kunci, isyarat, jumlah) {
 
 const cocokCari = (teks, q) => String(teks || '').toLowerCase().includes(q);
 
-/* Nama bahan di dalam satu resep yang cocok dengan kata kunci. Dipakai supaya
-   mengetik "daging ayam" di Produk memunculkan semua produk yang memakainya,
-   bukan cuma produk yang namanya kebetulan mengandung kata itu. */
+/* Bahan di dalam satu resep yang cocok dengan kata kunci, lengkap dengan
+   takaran dan biayanya. Dipakai supaya mengetik "daging ayam" di Produk
+   memunculkan semua produk yang memakainya — bukan cuma produk yang namanya
+   kebetulan mengandung kata itu — sekaligus menjawab berapa banyak yang dipakai.
+
+   Satu bahan bisa muncul di dua baris resep dengan satuan berbeda (200 gr lalu
+   1 kg), jadi takarannya dijumlahkan dalam satuan dasar keluarganya dulu;
+   teksJumlah yang menaikkannya kembali ke kg atau liter kalau angkanya besar. */
 function bahanCocok(p, q) {
   if (!q) return [];
-  const lihat = new Set(), hasil = [];
+  const kumpul = new Map();
   (p.bahan || []).forEach(it => {
     const b = S.bahan[it.bahanId];
-    if (!b || lihat.has(b.id)) return;
-    if (cocokCari(b.nama, q) || cocokCari(KAT[katDari(b)].nama, q)) { lihat.add(b.id); hasil.push(b.nama); }
+    if (!b) return;
+    if (!cocokCari(b.nama, q) && !cocokCari(KAT[katDari(b)].nama, q)) return;
+    const s = SAT[it.satuan];
+    const pakai = kumpul.get(b.id) || { nama:b.nama, dasar:0, satuan:null, rp:0, campur:false };
+    if (s) {
+      // Satuan dari keluarga lain (gr vs pcs) tidak bisa dijumlahkan — ditandai.
+      if (pakai.satuan && SAT[pakai.satuan].fam !== s.fam) pakai.campur = true;
+      else { pakai.dasar += num(it.jumlah) * s.f; pakai.satuan = pakai.satuan || SATUAN_DASAR[s.fam]; }
+    }
+    pakai.rp += biayaBaris(it).rp;
+    kumpul.set(b.id, pakai);
   });
-  return hasil.sort((a, c) => String(a).localeCompare(String(c)));
+  // Yang paling besar biayanya disebut lebih dulu.
+  return [...kumpul.values()]
+    // Takaran dan biaya dibiarkan per porsi, sama dengan angka "HPP / porsi"
+    // yang tercetak di kartu — supaya dua angka di kartu yang sama sebanding.
+    .map(x => ({ nama:x.nama,
+                 takaran: x.campur || !x.satuan ? '' : teksJumlah(x.dasar, x.satuan),
+                 rp: x.rp }))
+    .sort((a, c) => c.rp - a.rp || String(a.nama).localeCompare(String(c.nama)));
 }
+/* Satuan dasar tiap keluarga — tempat semua takaran dijumlahkan. */
+const SATUAN_DASAR = { berat:'gr', volume:'ml', buah:'pcs' };
 
 function terapkanCari() {
   // Pustaka bahan — nama dibaca dari kolom isiannya, jadi hasil ketikan yang
@@ -760,13 +794,17 @@ function terapkanCari() {
     const tampil = namaCocok || dariBahan.length > 0;
     el.hidden = !tampil;
     if (tampil) adaProduk++;
-    // Keterangan kenapa kartu ini ikut muncul — supaya tidak terasa salah saring.
+    // Keterangan kenapa kartu ini ikut muncul, sekaligus berapa yang dipakai.
     const tanda = el.querySelector('[data-cocok-bahan]');
     if (tanda) {
       tanda.hidden = dariBahan.length === 0;
       if (dariBahan.length) {
         lewatBahan++;
-        tanda.textContent = 'pakai ' + dariBahan.join(', ');
+        tanda.innerHTML = `<span class="pc-judul">Dipakai per porsi</span>`
+          + dariBahan.map(x => `<span class="pc-baris">
+               <span class="pc-nm">${esc(x.nama)}</span>
+               <b>${x.takaran ? esc(x.takaran) : '—'}</b>
+               <i>${rp(x.rp)}</i></span>`).join('');
       }
     }
   });
@@ -2374,7 +2412,7 @@ document.addEventListener('focusout', e => {
    =================================================================== */
 const KUNCI = 'w21-hpp-v1';
 /* Naikkan bersamaan dengan CACHE di sw.js setiap kali berkas ini berubah. */
-const VERSI = '20';
+const VERSI = '21';
 const BENIH = {
 "bahan": {
 "b-milo": {
