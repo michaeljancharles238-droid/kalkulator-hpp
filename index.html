@@ -501,6 +501,12 @@ tbody tr:hover { background:var(--kartu-2); }
 .pcard .mini b { font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--tinta); font-weight:600; }
 .bar-mini { height:6px; border-radius:99px; background:var(--kartu-3); overflow:hidden; display:flex; }
 .bar-mini i { display:block; height:100%; }
+/* Alasan kartu ini ikut muncul saat yang dicari adalah nama bahan. */
+.pcard-cocok {
+  margin-top:2px; padding:6px 9px; border-radius:9px; background:var(--kartu-2);
+  border:1px dashed var(--garis-kuat); font-size:11px; line-height:1.45; color:var(--tinta-2);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
 
 /* ===== CATATAN & PERINGATAN ===== */
 .note { display:flex; gap:10px; padding:12px 13px; border-radius:12px; font-size:12.5px; line-height:1.55; align-items:flex-start; }
@@ -546,6 +552,7 @@ tbody tr:hover { background:var(--kartu-2); }
   font-family:var(--mono); font-variant-numeric:tabular-nums; pointer-events:none; white-space:nowrap;
 }
 @media (max-width:420px) { .cari-inp { padding-right:84px; } .cari-hapus { right:56px; } }
+.cari-ket { margin:-6px 0 14px; font-size:11.5px; color:var(--tinta-3); line-height:1.5; }
 
 .pick-item .ops-ikon {
   width:34px; height:34px; border-radius:10px; flex-shrink:0; font-size:17px;
@@ -703,6 +710,20 @@ function kotakCariHTML(kunci, isyarat, jumlah) {
 
 const cocokCari = (teks, q) => String(teks || '').toLowerCase().includes(q);
 
+/* Nama bahan di dalam satu resep yang cocok dengan kata kunci. Dipakai supaya
+   mengetik "daging ayam" di Produk memunculkan semua produk yang memakainya,
+   bukan cuma produk yang namanya kebetulan mengandung kata itu. */
+function bahanCocok(p, q) {
+  if (!q) return [];
+  const lihat = new Set(), hasil = [];
+  (p.bahan || []).forEach(it => {
+    const b = S.bahan[it.bahanId];
+    if (!b || lihat.has(b.id)) return;
+    if (cocokCari(b.nama, q) || cocokCari(KAT[katDari(b)].nama, q)) { lihat.add(b.id); hasil.push(b.nama); }
+  });
+  return hasil.sort((a, c) => String(a).localeCompare(String(c)));
+}
+
 function terapkanCari() {
   // Pustaka bahan — nama dibaca dari kolom isiannya, jadi hasil ketikan yang
   // belum sempat digambar ulang pun ikut terbaca.
@@ -730,28 +751,49 @@ function terapkanCari() {
   // Daftar produk
   const qp = String(S.cariProduk || '').toLowerCase().trim();
   const kartu = document.querySelectorAll('#v-produk .pcard[data-buka]');
-  let adaProduk = 0;
+  let adaProduk = 0, lewatBahan = 0;
   kartu.forEach(el => {
-    const nama = (S.produk[el.dataset.buka] || {}).nama;
-    const tampil = !qp || cocokCari(nama, qp);
+    const p = S.produk[el.dataset.buka] || {};
+    const namaCocok = !qp || cocokCari(p.nama, qp);
+    // Kalau namanya tidak cocok, resepnya yang diperiksa.
+    const dariBahan = namaCocok ? [] : bahanCocok(p, qp);
+    const tampil = namaCocok || dariBahan.length > 0;
     el.hidden = !tampil;
     if (tampil) adaProduk++;
+    // Keterangan kenapa kartu ini ikut muncul — supaya tidak terasa salah saring.
+    const tanda = el.querySelector('[data-cocok-bahan]');
+    if (tanda) {
+      tanda.hidden = dariBahan.length === 0;
+      if (dariBahan.length) {
+        lewatBahan++;
+        tanda.textContent = 'pakai ' + dariBahan.join(', ');
+      }
+    }
   });
-  setelahCari('produk', kartu.length, adaProduk, qp);
+  setelahCari('produk', kartu.length, adaProduk, qp, lewatBahan);
 }
 
 /* Jumlah hasil, tombol hapus, dan pesan saat tidak ada yang cocok. */
-function setelahCari(jenis, total, cocok, q) {
+function setelahCari(jenis, total, cocok, q, lewatBahan) {
   const kunci = jenis === 'bahan' ? 'cariBahan' : 'cariProduk';
   const jml = document.querySelector(`[data-cari-jml="${kunci}"]`);
   if (jml) jml.textContent = q ? `${cocok} dari ${total}` : `${total}`;
   const hapus = document.querySelector(`[data-hapus-cari="${kunci}"]`);
   if (hapus) hapus.hidden = !q;
+  // Baris kecil di bawah kotak cari: menyebut berapa yang ketemu lewat resep.
+  const ket = document.querySelector(`[data-cari-ket="${jenis}"]`);
+  if (ket) {
+    ket.hidden = !(q && lewatBahan > 0);
+    if (q && lewatBahan > 0)
+      ket.textContent = `${lewatBahan} produk ketemu karena resepnya memakai bahan ini.`;
+  }
   const kosong = document.querySelector(`[data-cari-kosong="${jenis}"]`);
   if (kosong) {
     kosong.hidden = !(q && cocok === 0);
     const isi = kosong.querySelector('.empty');
-    if (isi && q && cocok === 0) isi.innerHTML = `<b>Tidak ada yang cocok</b>Tidak ada ${jenis} bernama “${esc(q)}”.`;
+    if (isi && q && cocok === 0) isi.innerHTML = jenis === 'produk'
+      ? `<b>Tidak ada yang cocok</b>Tidak ada produk bernama “${esc(q)}”, dan tidak ada resep yang memakai bahan itu.`
+      : `<b>Tidak ada yang cocok</b>Tidak ada bahan bernama “${esc(q)}”.`;
   }
 }
 
@@ -1344,6 +1386,7 @@ function renderProduk() {
       </span>
       <span class="mini"><span class="chip ${st.k}"><span class="dot"></span>${st.t}</span>
         <b>${h.lengkap ? pct(h.margin) : ''}</b></span>
+      <span class="pcard-cocok" data-cocok-bahan hidden></span>
     </button>`;
   }).join('');
 
@@ -1351,7 +1394,8 @@ function renderProduk() {
     <div class="sec-head"><div><h1>Produk</h1>
       <p class="sub">Batang abu-abu bagian HPP, batang berwarna bagian laba.</p></div>
       <button class="btn primary" data-aksi="produk-baru">+ Produk baru</button></div>
-    ${kotakCariHTML('cariProduk', 'Cari produk…', semua.length)}
+    ${kotakCariHTML('cariProduk', 'Cari produk atau bahan…', semua.length)}
+    <div class="cari-ket" data-cari-ket="produk" hidden></div>
     <div class="pgrid">${kartu}</div>
     <div class="card" data-cari-kosong="produk" hidden><div class="empty"></div></div>
   </div>`;
@@ -2330,7 +2374,7 @@ document.addEventListener('focusout', e => {
    =================================================================== */
 const KUNCI = 'w21-hpp-v1';
 /* Naikkan bersamaan dengan CACHE di sw.js setiap kali berkas ini berubah. */
-const VERSI = '19';
+const VERSI = '20';
 const BENIH = {
 "bahan": {
 "b-milo": {
