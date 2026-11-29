@@ -507,7 +507,15 @@ tbody tr:hover { background:var(--kartu-2); }
   margin-top:2px; padding:8px 10px 7px; border-radius:10px; background:var(--kartu-2);
   border:1px dashed var(--garis-kuat); display:flex; flex-direction:column; gap:4px;
 }
-.pc-judul { font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--tinta-3); }
+.pc-judul {
+  font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--tinta-3);
+  display:flex; justify-content:space-between; align-items:baseline; gap:8px;
+}
+/* Nomor peringkat: kartu yang paling banyak memakai bahan yang dicari. */
+.pc-judul em {
+  font-style:normal; font-family:var(--mono); letter-spacing:0; color:var(--aksen);
+  font-size:10.5px; font-weight:700;
+}
 .pc-baris { display:grid; grid-template-columns:1fr auto auto; align-items:baseline; gap:4px 8px; font-size:11.5px; }
 .pc-nm { color:var(--tinta-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .pc-baris b {
@@ -786,6 +794,7 @@ function terapkanCari() {
   const qp = String(S.cariProduk || '').toLowerCase().trim();
   const kartu = document.querySelectorAll('#v-produk .pcard[data-buka]');
   let adaProduk = 0, lewatBahan = 0;
+  const susun = [];
   kartu.forEach(el => {
     const p = S.produk[el.dataset.buka] || {};
     const namaCocok = !qp || cocokCari(p.nama, qp);
@@ -800,15 +809,57 @@ function terapkanCari() {
       tanda.hidden = dariBahan.length === 0;
       if (dariBahan.length) {
         lewatBahan++;
-        tanda.innerHTML = `<span class="pc-judul">Dipakai per porsi</span>`
+        tanda.innerHTML = `<span class="pc-judul">Dipakai per porsi<em data-pc-rank hidden></em></span>`
           + dariBahan.map(x => `<span class="pc-baris">
                <span class="pc-nm">${esc(x.nama)}</span>
                <b>${x.takaran ? esc(x.takaran) : '—'}</b>
                <i>${rp(x.rp)}</i></span>`).join('');
       }
     }
+    /* Kunci urutan. Tanpa kata kunci semuanya kelompok 0 dengan nomor aslinya,
+       jadi daftar kembali seperti semula. Dengan kata kunci:
+         0 — cocok lewat nama produk, yang paling langsung, tetap di depan
+         1 — cocok lewat resep, diurutkan dari yang paling banyak memakainya
+         2 — tersembunyi; urutannya tidak terlihat, tapi dijaga tetap rapi
+       Pemakaian diukur dengan rupiah, bukan angka takaran, karena satu
+       pencarian bisa mengenai beberapa bahan sekaligus dengan satuan berbeda
+       (8 pcs kulit pangsit tidak bisa dibandingkan dengan 100 gr ayam).
+       Untuk satu bahan yang sama hasilnya identik dengan mengurutkan takaran,
+       sebab harga per gramnya memang satu angka. */
+    const asal = +el.dataset.urut || 0;
+    susun.push({ el, asal,
+      grup: !tampil ? 2 : (dariBahan.length ? 1 : 0),
+      berat: dariBahan.reduce((t, x) => t + x.rp, 0) });
   });
+  urutkanKartu(susun);
   setelahCari('produk', kartu.length, adaProduk, qp, lewatBahan);
+}
+
+/* Menyusun ulang kartu produk di DOM, bukan lewat CSS order, supaya urutan
+   Tab dan pembaca layar ikut berubah — kalau hanya tampilannya yang bergeser,
+   menekan Tab akan melompat ke kartu yang tidak terlihat berurutan. */
+function urutkanKartu(susun) {
+  const grid = document.querySelector('#v-produk .pgrid');
+  if (!grid || !susun.length) return;
+  const berurut = susun.slice().sort((a, b) =>
+    a.grup - b.grup || b.berat - a.berat || a.asal - b.asal);
+  // Nomor peringkat hanya dipasang kalau ada yang bisa diperingkat: satu kartu
+  // sendirian tidak sedang berlomba dengan siapa pun.
+  const lomba = berurut.filter(x => x.grup === 1);
+  let n = 0;
+  berurut.forEach(x => {
+    const nm = x.el.querySelector('[data-pc-rank]');
+    if (!nm) return;
+    if (x.grup === 1 && lomba.length > 1) { nm.textContent = '#' + (++n); nm.hidden = false; }
+    else nm.hidden = true;
+  });
+  const mau = berurut.map(x => x.el);
+  // Menyentuh DOM hanya kalau urutannya memang berubah: setiap ketikan memicu
+  // fungsi ini, dan memindah kartu yang sudah benar tempatnya cuma bikin kedip.
+  if (mau.every((el, i) => susun[i] && susun[i].el === el)) return;
+  const bingkai = document.createDocumentFragment();
+  mau.forEach(el => bingkai.appendChild(el));
+  grid.appendChild(bingkai);
 }
 
 /* Jumlah hasil, tombol hapus, dan pesan saat tidak ada yang cocok. */
@@ -823,7 +874,8 @@ function setelahCari(jenis, total, cocok, q, lewatBahan) {
   if (ket) {
     ket.hidden = !(q && lewatBahan > 0);
     if (q && lewatBahan > 0)
-      ket.textContent = `${lewatBahan} produk ketemu karena resepnya memakai bahan ini.`;
+      ket.textContent = `${lewatBahan} produk ketemu karena resepnya memakai bahan ini`
+        + (lewatBahan > 1 ? ', diurutkan dari yang paling banyak memakainya.' : '.');
   }
   const kosong = document.querySelector(`[data-cari-kosong="${jenis}"]`);
   if (kosong) {
@@ -1409,10 +1461,12 @@ function renderProduk() {
     return;
   }
 
-  const kartu = semua.map(p => {
+  // data-urut menyimpan posisi aslinya. Pencarian boleh menyusun ulang kartu,
+  // dan angka ini yang memulihkan urutan semula begitu kata kuncinya dihapus.
+  const kartu = semua.map((p, iAsal) => {
     const h = hitung(p), st = statusMargin(h);
     const bagiHpp = h.jual > 0 ? clamp(h.hpp / h.jual * 100, 0, 100) : 100;
-    return `<button class="pcard${terkunci(p) ? ' terkunci' : ''}" data-buka="${esc(p.id)}">
+    return `<button class="pcard${terkunci(p) ? ' terkunci' : ''}" data-buka="${esc(p.id)}" data-urut="${iAsal}">
       <span class="top"><span class="em">${p.emoji || '🍽️'}</span>
         <span class="nm">${esc(p.nama || 'Tanpa nama')}</span>
         ${lencanaValid(p, 16)}</span>
@@ -2412,7 +2466,7 @@ document.addEventListener('focusout', e => {
    =================================================================== */
 const KUNCI = 'w21-hpp-v1';
 /* Naikkan bersamaan dengan CACHE di sw.js setiap kali berkas ini berubah. */
-const VERSI = '21';
+const VERSI = '23';
 const BENIH = {
 "bahan": {
 "b-milo": {
