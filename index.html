@@ -287,6 +287,58 @@ select.inp { appearance:none; padding-right:26px;
 .rh-produk button:hover { border-color:var(--aksen); color:var(--aksen-tinta); }
 .rh-produk button:active { transform:scale(.97); }
 
+/* ===== KELOMPOK PRODUK ===== */
+.sec-aksi { display:flex; gap:9px; align-items:center; flex-wrap:wrap; }
+/* Judul kelompok tinggal di dalam grid dan melebar satu baris penuh, supaya
+   kartu di bawahnya tetap ikut kolom yang sama. */
+.pgrup {
+  grid-column:1 / -1; display:flex; align-items:center; gap:9px;
+  padding:4px 2px 0; margin-top:6px;
+  font-size:11.5px; font-weight:750; letter-spacing:.04em; text-transform:uppercase; color:var(--tinta-2);
+}
+.pgrid > .pgrup:first-child { margin-top:0; }
+.pgrup .ki { font-size:14px; text-transform:none; letter-spacing:0; }
+/* Judulnya melebar satu baris penuh, jadi margin-left:auto bawaan .kat-n akan
+   melempar angkanya ke ujung layar, jauh dari nama kelompoknya. */
+.pgrup .kat-n { margin-left:0; }
+.icon-btn.kecil { width:28px; height:28px; font-size:13px; border-radius:8px; }
+.icon-btn.kecil:disabled { opacity:.3; cursor:default; }
+.icon-btn.buang:hover { color:var(--kritis-tinta); }
+.btn.kecil { padding:6px 12px; font-size:12px; }
+
+.grup-daftar { display:flex; flex-direction:column; gap:8px; }
+.grup-baris {
+  display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:8px;
+  padding:8px; border:1px solid var(--garis); border-radius:11px; background:var(--kartu-2);
+}
+.grup-ikon { max-width:62px; text-align:center; font-size:15px; padding-right:20px; }
+.grup-nama { padding:7px 10px; font-size:13px; }
+.grup-tombol { display:flex; gap:2px; }
+.grup-tanya {
+  grid-column:1 / -1; font-size:12px; line-height:1.55; color:var(--tinta-2);
+  border-top:1px dashed var(--garis-kuat); padding-top:10px; margin-top:2px;
+}
+.grup-tanya-tombol { display:flex; gap:8px; margin-top:10px; }
+
+.bagi-sek { margin-top:24px; border-top:1px dashed var(--garis-kuat); padding-top:18px; }
+.bagi-daftar { display:flex; flex-direction:column; }
+.bagi-baris {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 2px;
+}
+.bagi-baris + .bagi-baris { border-top:1px solid var(--garis); }
+.bagi-nm {
+  display:flex; align-items:center; gap:8px; font-size:13px; color:var(--tinta);
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.bagi-nm .em { font-size:15px; }
+.bagi-baris .kat-pilih { max-width:190px; flex:none; }
+@media (max-width:460px) {
+  .grup-baris { grid-template-columns:auto 1fr auto; }
+  .grup-tombol { grid-column:1 / -1; justify-content:flex-end; }
+  .bagi-baris { flex-direction:column; align-items:stretch; gap:6px; }
+  .bagi-baris .kat-pilih { max-width:none; }
+}
+
 /* ===== KELOMPOK BAHAN DI PUSTAKA ===== */
 .rows-kepala { margin-bottom:-2px; }
 .rows-kepala .row-h { padding-bottom:0; border-bottom:none; }
@@ -705,7 +757,7 @@ const SETEL_AWAL = { tarifListrik:1564, upahJam:12500, targetMargin:35, pembulat
 const S = {
   bahan: {}, produk: {}, setel: { ...SETEL_AWAL },
   tab: 'ringkasan', editId: null, boleh: true, siap: false, tundaRender: false,
-  cariBahan: '', cariProduk: '', hapusBahan: null, bukaKunci: null, bahanBaru: [],
+  cariBahan: '', cariProduk: '', hapusBahan: null, bukaKunci: null, bahanBaru: [], hapusGrup: null,
 };
 
 /* ===================================================================
@@ -763,6 +815,53 @@ function bahanCocok(p, q) {
                  rp: x.rp }))
     .sort((a, c) => c.rp - a.rp || String(a.nama).localeCompare(String(c.nama)));
 }
+/* ===================================================================
+   KELOMPOK PRODUK
+   Berbeda dengan kelompok bahan yang daftarnya sudah ditetapkan: kelompok
+   produk dikarang sendiri oleh pemiliknya, karena hanya dia yang tahu
+   menunya dibagi bagaimana. Disimpan di dalam setel, bukan koleksi
+   tersendiri, supaya ikut tersinkron lewat dokumen yang sudah ada.
+   =================================================================== */
+const IKON_GRUP = ['📁','🍚','🍜','🥟','🍗','🥤','🧊','☕','🍵','🍰','🍳','🌶️','⭐','🔥','🥡'];
+const daftarGrup = () => Array.isArray(S.setel.grup) ? S.setel.grup : [];
+const grupDari = p => daftarGrup().find(g => g.id === (p && p.grup)) || null;
+
+function tambahGrup() {
+  const g = { id:'g-' + uid(), nama:'', ikon:IKON_GRUP[daftarGrup().length % IKON_GRUP.length] };
+  S.setel.grup = daftarGrup().concat([g]);
+  simpanSetel();
+  return g;
+}
+/* Kelompok dihapus, produknya tidak. Yang tadinya di dalamnya jatuh ke
+   "Belum dikelompokkan" — kehilangan label jauh lebih ringan daripada
+   kehilangan resep yang sudah susah payah diisi. */
+function buangGrup(id) {
+  S.setel.grup = daftarGrup().filter(g => g.id !== id);
+  simpanSetel();
+  Object.values(S.produk).forEach(pr => {
+    if (pr.grup === id) { delete pr.grup; simpanProduk(pr); }
+  });
+}
+function geserGrup(id, arah) {
+  const g = daftarGrup().slice();
+  const i = g.findIndex(x => x.id === id), j = i + arah;
+  if (i < 0 || j < 0 || j >= g.length) return false;
+  [g[i], g[j]] = [g[j], g[i]];
+  S.setel.grup = g; simpanSetel();
+  return true;
+}
+/* Produk disusun per kelompok, mengikuti urutan kelompok yang dibuat pemilik.
+   Yang belum punya kelompok selalu di bawah — tempatnya kelihatan, jadi tidak
+   ada produk yang diam-diam hilang dari daftar. */
+function produkPerGrup() {
+  const semua = daftarProduk();
+  if (!daftarGrup().length) return [{ grup:null, isi:semua }];
+  const blok = daftarGrup().map(g => ({ grup:g, isi:semua.filter(pr => pr.grup === g.id) }));
+  const sisa = semua.filter(pr => !grupDari(pr));
+  if (sisa.length) blok.push({ grup:{ id:'', nama:'Belum dikelompokkan', ikon:'📎' }, isi:sisa, sisa:true });
+  return blok.filter(b => b.isi.length);
+}
+
 /* Satuan dasar tiap keluarga — tempat semua takaran dijumlahkan. */
 const SATUAN_DASAR = { berat:'gr', volume:'ml', buah:'pcs' };
 
@@ -795,6 +894,14 @@ function terapkanCari() {
   const kartu = document.querySelectorAll('#v-produk .pcard[data-buka]');
   let adaProduk = 0, lewatBahan = 0;
   const susun = [];
+  /* Mencari adalah menjelajah seluruh menu sekaligus, bukan menelusuri satu
+     kelompok: judulnya disembunyikan supaya hasilnya jadi satu daftar yang
+     bisa diperingkat dari yang paling banyak memakai bahan itu. Begitu kotak
+     cari dikosongkan, judulnya kembali ke tempatnya lewat data-urut. */
+  document.querySelectorAll('#v-produk [data-pgrup]').forEach(el => {
+    el.hidden = !!qp;
+    susun.push({ el, asal:+el.dataset.urut || 0, grup: qp ? 2 : 0, berat:0 });
+  });
   kartu.forEach(el => {
     const p = S.produk[el.dataset.buka] || {};
     const namaCocok = !qp || cocokCari(p.nama, qp);
@@ -856,7 +963,11 @@ function urutkanKartu(susun) {
   const mau = berurut.map(x => x.el);
   // Menyentuh DOM hanya kalau urutannya memang berubah: setiap ketikan memicu
   // fungsi ini, dan memindah kartu yang sudah benar tempatnya cuma bikin kedip.
-  if (mau.every((el, i) => susun[i] && susun[i].el === el)) return;
+  // Pembandingnya urutan nyata di halaman, bukan urutan susun[] — judul
+  // kelompok dikumpulkan lebih dulu di sana, padahal letaknya berselang-seling
+  // di antara kartu.
+  const kini = [...grid.children].filter(el => susun.some(x => x.el === el));
+  if (kini.length === mau.length && mau.every((el, i) => kini[i] === el)) return;
   const bingkai = document.createDocumentFragment();
   mau.forEach(el => bingkai.appendChild(el));
   grid.appendChild(bingkai);
@@ -1461,9 +1572,36 @@ function renderProduk() {
     return;
   }
 
-  // data-urut menyimpan posisi aslinya. Pencarian boleh menyusun ulang kartu,
-  // dan angka ini yang memulihkan urutan semula begitu kata kuncinya dihapus.
-  const kartu = semua.map((p, iAsal) => {
+  /* Judul kelompok ikut tinggal di dalam .pgrid dan melebar satu baris penuh,
+     bukan membungkus tiap kelompok dalam wadahnya sendiri. Dengan begitu
+     pencarian tetap berhadapan dengan satu daftar: memeringkat kartu lintas
+     kelompok tidak perlu menembus beberapa grid sekaligus.
+     data-urut menyimpan posisi asli tiap elemen — judul maupun kartu — dan
+     angka itulah yang memulihkan susunannya begitu kata kuncinya dihapus. */
+  let iAsal = -1;
+  const kartu = produkPerGrup().map(blok => {
+    const judul = blok.grup ? `<div class="pgrup" data-pgrup data-urut="${++iAsal}">
+        <span class="ki">${blok.grup.ikon || '📁'}</span>
+        <span>${esc(blok.grup.nama || 'Tanpa nama')}</span>
+        <span class="kat-n">${blok.isi.length}</span></div>` : '';
+    return judul + blok.isi.map(p => kartuProdukHTML(p, ++iAsal)).join('');
+  }).join('');
+
+  el.innerHTML = `<div class="sec">
+    <div class="sec-head"><div><h1>Produk</h1>
+      <p class="sub">Batang abu-abu bagian HPP, batang berwarna bagian laba.</p></div>
+      <div class="sec-aksi">
+        <button class="btn ghost" data-aksi="atur-grup">${daftarGrup().length ? 'Atur kelompok' : 'Buat kelompok'}</button>
+        <button class="btn primary" data-aksi="produk-baru">+ Produk baru</button></div></div>
+    ${kotakCariHTML('cariProduk', 'Cari produk atau bahan…', semua.length)}
+    <div class="cari-ket" data-cari-ket="produk" hidden></div>
+    <div class="pgrid">${kartu}</div>
+    <div class="card" data-cari-kosong="produk" hidden><div class="empty"></div></div>
+  </div>`;
+}
+
+function kartuProdukHTML(p, iAsal) {
+  {
     const h = hitung(p), st = statusMargin(h);
     const bagiHpp = h.jual > 0 ? clamp(h.hpp / h.jual * 100, 0, 100) : 100;
     return `<button class="pcard${terkunci(p) ? ' terkunci' : ''}" data-buka="${esc(p.id)}" data-urut="${iAsal}">
@@ -1480,17 +1618,7 @@ function renderProduk() {
         <b>${h.lengkap ? pct(h.margin) : ''}</b></span>
       <span class="pcard-cocok" data-cocok-bahan hidden></span>
     </button>`;
-  }).join('');
-
-  el.innerHTML = `<div class="sec">
-    <div class="sec-head"><div><h1>Produk</h1>
-      <p class="sub">Batang abu-abu bagian HPP, batang berwarna bagian laba.</p></div>
-      <button class="btn primary" data-aksi="produk-baru">+ Produk baru</button></div>
-    ${kotakCariHTML('cariProduk', 'Cari produk atau bahan…', semua.length)}
-    <div class="cari-ket" data-cari-ket="produk" hidden></div>
-    <div class="pgrid">${kartu}</div>
-    <div class="card" data-cari-kosong="produk" hidden><div class="empty"></div></div>
-  </div>`;
+  }
 }
 
 /* ===================================================================
@@ -2096,6 +2224,60 @@ function tempelBanner() {
    =================================================================== */
 function bukaSheet(html) { $('#sheet').innerHTML = html; $('#scrim').hidden = false; }
 function tutupSheet() { $('#scrim').hidden = true; $('#sheet').innerHTML = ''; }
+
+/* Satu panel mengerjakan dua hal sekaligus: menyusun daftar kelompok, dan
+   membagikan produk ke dalamnya. Dipisah jadi dua layar akan memaksa bolak-balik
+   untuk pekerjaan yang pada praktiknya satu tarikan napas. */
+function sheetGrup() {
+  const grup = daftarGrup();
+  const semua = daftarProduk();
+  const isiGrup = grup.map((g, i) => {
+    const jml = semua.filter(pr => pr.grup === g.id).length;
+    const tanya = S.hapusGrup === g.id;
+    return `<div class="grup-baris" data-grup="${esc(g.id)}">
+      <select class="kat-pilih grup-ikon" data-g="ikon" aria-label="Ikon kelompok">
+        ${IKON_GRUP.map(ik => `<option value="${ik}"${(g.ikon||'📁') === ik ? ' selected' : ''}>${ik}</option>`).join('')}
+      </select>
+      <input class="inp grup-nama" data-g="nama" value="${esc(g.nama || '')}"
+             placeholder="Nama kelompok" aria-label="Nama kelompok">
+      <span class="kat-n">${jml}</span>
+      <span class="grup-tombol">
+        <button class="icon-btn kecil" data-aksi="grup-naik" ${i === 0 ? 'disabled' : ''} title="Naikkan" aria-label="Naikkan">↑</button>
+        <button class="icon-btn kecil" data-aksi="grup-turun" ${i === grup.length - 1 ? 'disabled' : ''} title="Turunkan" aria-label="Turunkan">↓</button>
+        <button class="icon-btn kecil buang" data-aksi="grup-hapus" title="Hapus" aria-label="Hapus kelompok">✕</button>
+      </span>
+      ${tanya ? `<div class="grup-tanya">Hapus kelompok ini?
+        ${jml ? `<b>${jml} produk</b> di dalamnya tidak ikut terhapus — hanya kembali ke “Belum dikelompokkan”.`
+              : 'Kelompok ini masih kosong.'}
+        <span class="grup-tanya-tombol">
+          <button class="btn danger kecil" data-aksi="grup-hapus-ya">Hapus</button>
+          <button class="btn ghost kecil" data-aksi="grup-hapus-batal">Batal</button></span></div>` : ''}
+    </div>`;
+  }).join('');
+
+  const isiBagi = semua.map(pr => `<div class="bagi-baris" data-produk="${esc(pr.id)}">
+      <span class="bagi-nm"><span class="em">${pr.emoji || '🍽️'}</span>${esc(pr.nama || 'Tanpa nama')}</span>
+      <select class="kat-pilih" data-bagi aria-label="Kelompok untuk ${esc(pr.nama || 'produk')}">
+        <option value=""${!grupDari(pr) ? ' selected' : ''}>— belum dikelompokkan —</option>
+        ${grup.map(g => `<option value="${esc(g.id)}"${pr.grup === g.id ? ' selected' : ''}>
+            ${g.ikon || '📁'} ${esc(g.nama || 'Tanpa nama')}</option>`).join('')}
+      </select>
+    </div>`).join('');
+
+  bukaSheet(`<div class="sheet-head"><h2>Kelompok produk</h2>
+      <button class="icon-btn" data-aksi="tutup-sheet" aria-label="Tutup">✕</button></div>
+    <p class="sub" style="margin:-4px 0 16px">Kamu yang menentukan pembagiannya — buat kelompok sesuai cara
+      menumu dibaca, lalu masukkan produknya. Urutan kelompok di sini sama dengan urutan di tab Produk.</p>
+    ${grup.length ? `<div class="grup-daftar">${isiGrup}</div>`
+      : `<div class="empty" style="padding:20px 0"><b>Belum ada kelompok</b>
+          Misalnya “Makanan”, “Minuman dingin”, “Camilan” — bebas, ikut caramu sendiri.</div>`}
+    <button class="btn ghost" data-aksi="grup-tambah" style="margin-top:12px">+ Tambah kelompok</button>
+    ${grup.length && semua.length ? `
+      <div class="bagi-sek">
+        <p class="eyebrow">Isi tiap kelompok</p>
+        <div class="bagi-daftar">${isiBagi}</div>
+      </div>` : ''}`);
+}
 $('#scrim').addEventListener('click', e => { if (e.target === $('#scrim')) tutupSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') tutupSheet(); });
 
@@ -2288,6 +2470,19 @@ document.addEventListener('click', e => {
     else if (a === 'export') unduhBackup();
     else if (a === 'import') { const f = $('#fileBackup'); if (f) f.click(); }
     else if (a === 'produk-baru') produkBaru();
+    else if (a === 'atur-grup') { S.hapusGrup = null; sheetGrup(); }
+    else if (a === 'grup-tambah') { tambahGrup(); sheetGrup();
+      // Kelompok baru selalu tanpa nama — kursornya langsung ditaruh di sana.
+      setTimeout(() => { const n = document.querySelectorAll('#sheet .grup-nama');
+        if (n.length) n[n.length-1].focus(); }, 30); }
+    else if (a === 'grup-naik' || a === 'grup-turun') {
+      const id = (t.closest('[data-grup]')||{dataset:{}}).dataset.grup;
+      if (geserGrup(id, a === 'grup-naik' ? -1 : 1)) { sheetGrup(); render(); } }
+    else if (a === 'grup-hapus') { S.hapusGrup = (t.closest('[data-grup]')||{dataset:{}}).dataset.grup; sheetGrup(); }
+    else if (a === 'grup-hapus-batal') { S.hapusGrup = null; sheetGrup(); }
+    else if (a === 'grup-hapus-ya') {
+      const id = (t.closest('[data-grup]')||{dataset:{}}).dataset.grup;
+      buangGrup(id); S.hapusGrup = null; sheetGrup(); render(); }
     else if (a === 'bahan-baru') bahanBaru(true);
     else if (a === 'bahan-baru-dari-produk') { const b = bahanBaru(false); tutupSheet(); tambahBarisBahan(b.id);
       setTimeout(() => { const el = document.querySelector('#editor [data-baris]:last-of-type'); if (el) el.scrollIntoView({block:'center'}); }, 60); }
@@ -2388,6 +2583,12 @@ document.addEventListener('input', e => {
     return;
   }
 
+  if (t.dataset.g) {                                    // nama / ikon kelompok
+    const id = (t.closest('[data-grup]')||{dataset:{}}).dataset.grup;
+    const g = daftarGrup().find(x => x.id === id);
+    if (g) { g[t.dataset.g] = t.value; simpanSetel(); renderProduk(); }
+    return;
+  }
   if (t.dataset.s) {                                    // pengaturan
     S.setel[t.dataset.s] = t.dataset.s === 'pembulatan' ? num(t.value) : num(t.value);
     simpanSetel();
@@ -2443,6 +2644,16 @@ document.addEventListener('change', e => {
     if (b) S.bahanBaru = S.bahanBaru.filter(x => x !== b.id);
     render(); return;
   }
+  if (e.target.dataset.bagi !== undefined) {
+    // Memindahkan produk: panelnya digambar ulang supaya penghitung tiap
+    // kelompok ikut benar, dan halaman di belakangnya ikut tersusun ulang.
+    const pr = S.produk[(e.target.closest('[data-produk]')||{dataset:{}}).dataset.produk];
+    if (pr) {
+      if (e.target.value) pr.grup = e.target.value; else delete pr.grup;
+      simpanProduk(pr); sheetGrup(); renderProduk(); terapkanCari();
+    }
+    return;
+  }
   if (e.target.dataset.f === 'satuan' && e.target.closest('#v-bahan')) return;
   if (e.target.dataset.f === 'satuan' || e.target.dataset.f === 'mode' || e.target.dataset.s === 'pembulatan') render();
 });
@@ -2466,7 +2677,7 @@ document.addEventListener('focusout', e => {
    =================================================================== */
 const KUNCI = 'w21-hpp-v1';
 /* Naikkan bersamaan dengan CACHE di sw.js setiap kali berkas ini berubah. */
-const VERSI = '23';
+const VERSI = '24';
 const BENIH = {
 "bahan": {
 "b-milo": {
