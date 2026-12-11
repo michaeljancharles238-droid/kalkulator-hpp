@@ -393,12 +393,30 @@ select.inp { appearance:none; padding-right:26px;
 .tm-list.luas { max-height:420px; overflow-y:auto; padding-right:6px; }
 .tm-list.luas::-webkit-scrollbar { width:6px; }
 .tm-list.luas::-webkit-scrollbar-thumb { background:var(--garis-kuat); border-radius:3px; }
-.tm-lagi {
+.lipat-btn {
   margin-top:12px; width:100%; padding:8px 12px; border-radius:9px;
   border:1px dashed var(--garis-kuat); background:transparent; cursor:pointer;
   font:inherit; font-size:12px; font-weight:650; color:var(--tinta-2);
 }
-.tm-lagi:hover { background:var(--kartu-2); color:var(--tinta); }
+.lipat-btn:hover { background:var(--kartu-2); color:var(--tinta); }
+.hbars.luas { max-height:460px; overflow-y:auto; padding-right:6px; }
+.tbl-wrap.luas { max-height:520px; overflow-y:auto; }
+/* Kepala tabel jadi tombol pengurut; panahnya menandakan arah yang aktif. */
+th { padding:0; }
+.th-urut {
+  display:inline-flex; align-items:center; gap:5px; width:100%;
+  justify-content:flex-end; padding:0 10px 9px; background:none; border:0; cursor:pointer;
+  font:inherit; font-size:10.5px; font-weight:700; letter-spacing:.07em;
+  text-transform:uppercase; color:var(--tinta-3); white-space:nowrap;
+}
+th:first-child .th-urut { justify-content:flex-start; }
+.th-urut:hover { color:var(--tinta); }
+.th-panah { font-size:11px; opacity:.45; letter-spacing:0; }
+th.urut-aktif .th-urut { color:var(--aksen); }
+th.urut-aktif .th-panah { opacity:1; }
+.hbars.luas::-webkit-scrollbar, .tbl-wrap.luas::-webkit-scrollbar { width:6px; }
+.hbars.luas::-webkit-scrollbar-thumb, .tbl-wrap.luas::-webkit-scrollbar-thumb {
+  background:var(--garis-kuat); border-radius:3px; }
 
 /* ===== KUNCI PRODUK ===== */
 .kunci-bar {
@@ -769,7 +787,10 @@ const S = {
   bahan: {}, produk: {}, setel: { ...SETEL_AWAL },
   tab: 'ringkasan', editId: null, boleh: true, siap: false, tundaRender: false,
   cariBahan: '', cariProduk: '', hapusBahan: null, bukaKunci: null, bahanBaru: [], hapusGrup: null,
-  tmLuas: { rp:false, n:false },
+  /* Daftar panjang di Ringkasan: mana yang sedang dibuka penuh, dan
+     kolom apa yang dipakai mengurutkan tabel produk. */
+  luas: { tmRp:false, tmN:false, laba:false, margin:false, tabel:false },
+  urutTabel: { kol:null, turun:true },
 };
 
 /* ===================================================================
@@ -1314,6 +1335,43 @@ function tandaiHapus(jenis, id) {
    KOMPONEN GRAFIK
    =================================================================== */
 /* Batang perbandingan. Skala dibagi bersama; nilai minus tumbuh ke kiri dari garis nol. */
+/* ===================================================================
+   DAFTAR PANJANG DI RINGKASAN
+   Tiga daftar di halaman ini bisa memuat puluhan baris: laba per porsi,
+   margin terhadap target, bahan paling banyak dipakai, dan tabel produk.
+   Semuanya memakai satu mekanisme yang sama supaya tombol dan perilakunya
+   seragam — seluruh baris tetap digambar, yang di luar batas hanya
+   disembunyikan, jadi membukanya tidak menghitung ulang apa pun.
+   =================================================================== */
+const LIPAT_AWAL = { tmRp:5, tmN:5, laba:10, margin:10, tabel:10 };
+const lipatSembunyi = (kunci, i) => i >= LIPAT_AWAL[kunci] && !S.luas[kunci];
+const lipatAtr = (kunci, i) => `${lipatSembunyi(kunci, i) ? 'hidden ' : ''}data-lipat-baris="${i}"`;
+function tombolLipat(kunci, jml, satuan) {
+  if (jml <= LIPAT_AWAL[kunci]) return '';
+  // Teks versi ringkasnya ikut disimpan, supaya menutup kembali tidak perlu
+  // menebak kata satuannya dari label yang sedang tampil.
+  const buka = `Lihat semua ${jml} ${satuan}`;
+  return `<button class="lipat-btn" data-aksi="lipat" data-lipat="${esc(kunci)}"
+    data-lipat-teks="${esc(buka)}">${
+    S.luas[kunci] ? `Ringkas jadi ${LIPAT_AWAL[kunci]} teratas` : buka}</button>`;
+}
+/* Dibuka langsung di DOM, bukan lewat render(): tombolnya ada di tengah
+   halaman, dan menggambar ulang Ringkasan akan melompatkan posisi gulir. */
+function bukaLipat(tombol) {
+  const kunci = tombol.dataset.lipat;
+  const kol = tombol.closest('[data-lipat-kol]');
+  if (!kol) return;
+  const luas = S.luas[kunci] = !S.luas[kunci];
+  const daftar = kol.querySelector('[data-lipat-isi]');
+  if (daftar) daftar.classList.toggle('luas', luas);
+  const baris = kol.querySelectorAll('[data-lipat-baris]');
+  baris.forEach(el => { el.hidden = !luas && +el.dataset.lipatBaris >= LIPAT_AWAL[kunci]; });
+  tombol.textContent = luas ? `Ringkas jadi ${LIPAT_AWAL[kunci]} teratas`
+                            : tombol.dataset.lipatTeks;
+  if (!luas) kol.scrollIntoView({ block:'nearest' });
+  return true;
+}
+
 function batangHTML(items, opt) {
   opt = opt || {};
   if (!items.length) return '';
@@ -1327,19 +1385,25 @@ function batangHTML(items, opt) {
   const adaMinus = lo < 0;
   const tgtPos = opt.target != null ? clamp((opt.target - lo) / rentang * 100, 0, 100) : null;
 
-  const baris = items.map(i => {
+  const baris = items.map((i, idx) => {
     const v = clamp((i.value - lo) / rentang * 100, 0, 100);
     const kiri = Math.min(v, nolPos), lebar = Math.max(Math.abs(v - nolPos), i.value === 0 ? 0 : 1.2);
     const kelas = 'hb-track' + (adaMinus ? ' zero' : '') + (tgtPos != null ? ' tgt' : '');
     const gaya = `--zero:${nolPos}%` + (tgtPos != null ? `;--tgt:${tgtPos}%` : '');
-    return `<div class="hb">
+    return `<div class="hb" ${opt.kunci ? lipatAtr(opt.kunci, idx) : ''}>
       <span class="hb-lab"><span>${i.emoji ? i.emoji + ' ' : ''}${esc(i.label)}</span>${i.lencana || ''}</span>
       <div class="${kelas}" style="${gaya}"><i style="left:${kiri}%;width:${lebar}%;background:${i.color}"></i></div>
       <span class="hb-end"><b class="hb-val">${esc(i.text)}</b>${i.chip || ''}</span>
     </div>`;
   }).join('');
   const cap = opt.caption ? `<p class="cap">${opt.caption}</p>` : '';
-  return `<div class="hbars">${baris}</div>${cap}`;
+  /* Skalanya tetap dihitung dari SELURUH item, bukan sepuluh yang tampak.
+     Kalau tidak, membuka daftar akan membuat semua batang berubah panjang
+     dan perbandingannya ikut bergeser — padahal datanya sama saja. */
+  if (!opt.kunci) return `<div class="hbars">${baris}</div>${cap}`;
+  return `<div data-lipat-kol="${esc(opt.kunci)}">
+    <div class="hbars" data-lipat-isi>${baris}</div>${cap}
+    ${tombolLipat(opt.kunci, items.length, opt.satuan || 'baris')}</div>`;
 }
 
 /* Donat komposisi biaya. Tiap irisan diberi jeda 2px agar batasnya terbaca. */
@@ -1445,13 +1509,13 @@ function renderRingkasan() {
         <div class="sec-head" style="margin-bottom:16px">
           <div><h2>Laba per porsi</h2><p class="sub">Harga jual dikurangi HPP, untuk satu porsi.</p></div>
         </div>
-        ${batangHTML(labaItems, {})}
+        ${batangHTML(labaItems, { kunci:'laba', satuan:'produk' })}
       </div>
       <div class="card">
         <div class="sec-head" style="margin-bottom:16px">
           <div><h2>Margin terhadap target</h2><p class="sub">Berapa persen dari harga jual yang tersisa sebagai laba.</p></div>
         </div>
-        ${batangHTML(marginItems, { target:num(S.setel.targetMargin),
+        ${batangHTML(marginItems, { target:num(S.setel.targetMargin), kunci:'margin', satuan:'produk',
             caption:`<i></i> garis putus-putus = target ${pct(S.setel.targetMargin)}` })}
       </div>
     </div>`;
@@ -1480,53 +1544,81 @@ function renderRingkasan() {
   /* Seluruh bahan ikut digambar, bukan lima teratas saja; sisanya cuma
      disembunyikan. Membukanya jadi urusan tombol, tanpa menghitung ulang
      apa pun dan tanpa menggambar ulang halaman — posisi gulir tetap. */
-  const TM_AWAL = 5;
   const urutRp = daftarPakai.filter(r => r.rp > 0).sort((a,b) => b.rp - a.rp);
   const urutN  = daftarPakai.filter(r => r.n > 0).sort((a,b) => b.n - a.n
                   || String(a.b.nama).localeCompare(String(b.b.nama)));
 
-  const barisTop = (r, i, teks, lebar, ket, luas) => `<li${i >= TM_AWAL && !luas ? ' hidden' : ''} data-tm-baris="${i}">
+  const barisTop = (r, i, teks, lebar, ket, kunci) => `<li ${lipatAtr(kunci, i)}>
       <span class="tm-no">${i+1}</span>
       <span class="tm-nm">${KAT[katDari(r.b)].ikon} ${esc(r.b.nama || 'Tanpa nama')}<small>${ket}</small></span>
       <span class="tm-v">${teks}</span>
       <span class="tm-bar"><i style="width:${Math.max(2, lebar)}%"></i></span>
     </li>`;
 
-  const tombolTm = (kunci, jml) => jml <= TM_AWAL ? '' :
-    `<button class="tm-lagi" data-aksi="tm-luas" data-tm="${kunci}">${
-      S.tmLuas[kunci] ? 'Ringkas jadi 5 teratas' : `Lihat semua ${jml} bahan`}</button>`;
 
   const topMoving = daftarPakai.length ? `<div class="card">
     <div class="sec-head" style="margin-bottom:4px"><div>
       <h2>Bahan paling banyak dipakai</h2>
       <p class="sub">Dihitung dari resep yang ada, bukan dari penjualan.</p></div></div>
     <div class="tm-grid">
-      <div class="tm-kol" data-tm-kol="rp">
+      <div class="tm-kol" data-lipat-kol="tmRp">
         <div class="tm-judul">Paling berat biayanya<span>kalau tiap produk dibuat satu batch</span></div>
-        <ol class="tm-list${S.tmLuas.rp ? ' luas' : ''}">${urutRp.map((r,i) => barisTop(r, i, rp(r.rp),
+        <ol class="tm-list${S.luas.tmRp ? ' luas' : ''}" data-lipat-isi>${urutRp.map((r,i) => barisTop(r, i, rp(r.rp),
           totalRp > 0 ? r.rp / urutRp[0].rp * 100 : 0,
           `${totalRp > 0 ? pct(r.rp / totalRp * 100) : '—'} dari total bahan · ${r.n} produk`,
-          S.tmLuas.rp)).join('')}</ol>
-        ${tombolTm('rp', urutRp.length)}
+          'tmRp')).join('')}</ol>
+        ${tombolLipat('tmRp', urutRp.length, 'bahan')}
       </div>
-      <div class="tm-kol" data-tm-kol="n">
+      <div class="tm-kol" data-lipat-kol="tmN">
         <div class="tm-judul">Paling sering dipakai<span>muncul di berapa resep</span></div>
-        <ol class="tm-list${S.tmLuas.n ? ' luas' : ''}">${urutN.map((r,i) => barisTop(r, i, `${r.n} produk`,
+        <ol class="tm-list${S.luas.tmN ? ' luas' : ''}" data-lipat-isi>${urutN.map((r,i) => barisTop(r, i, `${r.n} produk`,
           r.n / urutN[0].n * 100,
-          `kalau habis, ${r.n} produk ikut berhenti`, S.tmLuas.n)).join('')}</ol>
-        ${tombolTm('n', urutN.length)}
+          `kalau habis, ${r.n} produk ikut berhenti`, 'tmN')).join('')}</ol>
+        ${tombolLipat('tmN', urutN.length, 'bahan')}
       </div>
     </div>
   </div>` : '';
 
+  /* Tabel bisa diurutkan per kolom. Nilai yang belum ada ("—") selalu
+     ditaruh paling belakang, naik maupun turun: barisnya tetap terlihat,
+     tapi tidak pernah menyamar jadi yang terbaik atau terburuk. */
+  const KOL_TABEL = [
+    { k:'nama',   t:'Produk',      teks:true, ambil:r => String(r.p.nama || '').toLowerCase() },
+    { k:'hpp',    t:'HPP / porsi', ambil:r => r.h.porsi ? r.h.hpp : null },
+    { k:'jual',   t:'Harga jual',  ambil:r => r.h.jual || null },
+    { k:'laba',   t:'Laba',        ambil:r => r.h.lengkap ? r.h.laba : null },
+    { k:'margin', t:'Margin',      ambil:r => r.h.lengkap ? r.h.margin : null },
+    { k:'bahan',  t:'Biaya bahan', ambil:r => r.h.lengkap ? r.h.foodCost : null },
+    { k:'status', t:'Status',      ambil:r => ({ bad:0, warn:1, ok:2, mute:-1 })[statusMargin(r.h).k] },
+  ];
+  const uT = S.urutTabel;
+  const kolAktif = KOL_TABEL.find(c => c.k === uT.kol);
+  const barisTabel = (() => {
+    if (!kolAktif) return diisi;                      // urutan daftar apa adanya
+    return diisi.slice().sort((x, y) => {
+      const a = kolAktif.ambil(x), b = kolAktif.ambil(y);
+      const kosongA = a == null || a === '', kosongB = b == null || b === '';
+      if (kosongA || kosongB) return kosongA && kosongB ? 0 : (kosongA ? 1 : -1);
+      const c = kolAktif.teks ? String(a).localeCompare(String(b)) : a - b;
+      return uT.turun ? -c : c;
+    });
+  })();
+  const kepalaTabel = KOL_TABEL.map(c => {
+    const aktif = uT.kol === c.k;
+    return `<th class="${c.k === 'nama' ? '' : 'num'}${aktif ? ' urut-aktif' : ''}">
+      <button class="th-urut" data-aksi="urut-tabel" data-kol="${c.k}"
+        aria-label="Urutkan menurut ${esc(c.t)}">${esc(c.t)}<span class="th-panah">${
+        aktif ? (uT.turun ? '↓' : '↑') : '↕'}</span></button></th>`;
+  }).join('');
+
   const tabel = `<div class="card">
     <div class="sec-head" style="margin-bottom:14px"><h2>Produk yang sudah diisi</h2>
       <button class="btn ghost" data-aksi="produk-baru">+ Produk</button></div>
-    ${diisi.length ? `<div class="tbl-wrap"><table>
-      <thead><tr><th>Produk</th><th>HPP / porsi</th><th>Harga jual</th><th>Laba</th><th>Margin</th><th>Biaya bahan</th><th>Status</th></tr></thead>
-      <tbody>${diisi.map(({p,h}) => {
+    ${diisi.length ? `<div data-lipat-kol="tabel"><div class="tbl-wrap${S.luas.tabel ? ' luas' : ''}" data-lipat-isi><table>
+      <thead><tr>${kepalaTabel}</tr></thead>
+      <tbody>${barisTabel.map(({p,h}, i) => {
         const st = statusMargin(h);
-        return `<tr data-buka="${esc(p.id)}" style="cursor:pointer">
+        return `<tr data-buka="${esc(p.id)}" style="cursor:pointer" ${lipatAtr('tabel', i)}>
           <td><span class="pname"><span class="em">${p.emoji || '🍽️'}</span><b>${esc(p.nama || 'Tanpa nama')}</b>${lencanaValid(p, 14)}</span></td>
           <td class="num">${h.porsi ? rp(h.hpp) : '—'}</td>
           <td class="num">${h.jual ? rp(h.jual) : '—'}</td>
@@ -1536,7 +1628,8 @@ function renderRingkasan() {
           <td><span class="chip ${st.k}"><span class="dot"></span>${st.t}</span></td>
         </tr>`;
       }).join('')}</tbody>
-    </table></div>` : `<div class="empty" style="padding:20px 0">Belum ada produk yang diisi datanya.</div>`}
+    </table></div>${tombolLipat('tabel', barisTabel.length, 'produk')}</div>`
+      : `<div class="empty" style="padding:20px 0">Belum ada produk yang diisi datanya.</div>`}
     ${draf.length ? `<div style="margin-top:18px;border-top:1px dashed var(--garis-kuat);padding-top:16px">
       <p class="eyebrow" style="margin-bottom:10px">Menunggu diisi · ${draf.length} produk</p>
       <div class="quick-chips" style="display:flex;flex-wrap:wrap;gap:7px">
@@ -2494,21 +2587,16 @@ document.addEventListener('click', e => {
     else if (a === 'import') { const f = $('#fileBackup'); if (f) f.click(); }
     else if (a === 'produk-baru') produkBaru();
     else if (a === 'atur-grup') { S.hapusGrup = null; sheetGrup(); }
-    else if (a === 'tm-luas') {
-      /* Digarap langsung di DOM, bukan lewat render(): menggambar ulang
-         seluruh Ringkasan akan melompatkan posisi gulir padahal tombolnya
-         ada di tengah halaman. State tetap disimpan supaya pilihannya
-         bertahan kalau nanti halaman memang digambar ulang. */
-      const kunci = t.dataset.tm, kol = t.closest('[data-tm-kol]');
-      const luas = S.tmLuas[kunci] = !S.tmLuas[kunci];
-      const daftar = kol.querySelector('.tm-list');
-      daftar.classList.toggle('luas', luas);
-      kol.querySelectorAll('[data-tm-baris]').forEach(li => {
-        li.hidden = !luas && +li.dataset.tmBaris >= 5;
-      });
-      const jml = kol.querySelectorAll('[data-tm-baris]').length;
-      t.textContent = luas ? 'Ringkas jadi 5 teratas' : `Lihat semua ${jml} bahan`;
-      if (!luas) kol.scrollIntoView({ block:'nearest' });
+    else if (a === 'lipat') bukaLipat(t);
+    else if (a === 'urut-tabel') {
+      const k = t.dataset.kol;
+      // Kolom yang sama ditekan lagi membalik arah; kolom baru mulai dari yang
+      // paling berguna — angka terbesar dulu, nama dari A.
+      if (S.urutTabel.kol === k) S.urutTabel.turun = !S.urutTabel.turun;
+      else S.urutTabel = { kol:k, turun: k !== 'nama' };
+      // Tinggi halaman tidak berubah saat mengurutkan, jadi posisi gulir
+      // bisa dikembalikan persis — tabelnya ada jauh di bawah.
+      const y = window.scrollY; render(); window.scrollTo(0, y);
     }
     else if (a === 'grup-tambah') { tambahGrup(); sheetGrup();
       // Kelompok baru selalu tanpa nama — kursornya langsung ditaruh di sana.
@@ -2716,7 +2804,7 @@ document.addEventListener('focusout', e => {
    =================================================================== */
 const KUNCI = 'w21-hpp-v1';
 /* Naikkan bersamaan dengan CACHE di sw.js setiap kali berkas ini berubah. */
-const VERSI = '25';
+const VERSI = '26';
 const BENIH = {
 "bahan": {
 "b-milo": {
